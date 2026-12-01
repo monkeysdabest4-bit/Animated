@@ -1,0 +1,250 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Trampoline Jump</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "three/addons/": "/node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const W = 1920, H = 1080;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const FOG = new THREE.Color('#bfe3ff');
+scene.fog = new THREE.Fog(FOG, 35, 150);
+
+const camera = new THREE.PerspectiveCamera(42, W / H, 0.1, 500);
+camera.position.set(8.5, 2.6, 11.5);
+camera.lookAt(0, 3.4, 0);
+
+// ---------- Sky ----------
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(300, 32, 16),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color('#3d8ef0') }, bottom: { value: FOG } },
+    vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
+    fragmentShader: `uniform vec3 top; uniform vec3 bottom; varying vec3 vP;
+      void main(){ float h = clamp(vP.y*2.2, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, pow(h,0.8)), 1.0);
+      #include <colorspace_fragment>
+      }`
+  })
+);
+scene.add(sky);
+
+// ---------- Lights ----------
+scene.add(new THREE.HemisphereLight('#dff1ff', '#5c8a3a', 1.3));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.6);
+sun.position.set(8, 14, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.02;
+scene.add(sun);
+
+// ---------- Ground with studs ----------
+function studTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#4caf3f'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = 'rgba(0,0,0,0.10)'; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
+  const grd = g.createRadialGradient(56, 56, 4, 64, 64, 34);
+  grd.addColorStop(0, '#6fd160'); grd.addColorStop(1, '#3f9a34');
+  g.fillStyle = grd; g.beginPath(); g.arc(64, 64, 32, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 3; g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(200, 200);
+  t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ map: studTexture(), roughness: 0.9 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------- Mountains ----------
+function mountain(x, z, r, h, color, seed) {
+  const grp = new THREE.Group();
+  const segs = 5 + (seed % 3);
+  const body = new THREE.Mesh(new THREE.ConeGeometry(r, h, segs, 1), new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 1 }));
+  body.position.y = h / 2;
+  body.rotation.y = seed;
+  grp.add(body);
+  const capH = h * 0.3;
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.3 * 1.04, capH * 1.04, segs, 1), new THREE.MeshStandardMaterial({ color: '#f7fbff', flatShading: true, roughness: 0.7 }));
+  cap.position.y = h - capH / 2 + 0.02 * h;
+  cap.rotation.y = seed;
+  grp.add(cap);
+  grp.position.set(x, 0, z);
+  scene.add(grp);
+}
+[
+  [-55, -95, 30, 48, '#6f7fa0', 1], [-15, -110, 36, 62, '#7584a6', 2], [30, -100, 32, 52, '#6a7a9c', 3],
+  [70, -90, 26, 40, '#7a88a8', 4], [-85, -80, 24, 34, '#7a88a8', 5],
+  [-35, -65, 18, 24, '#5f7a6a', 6], [10, -70, 20, 28, '#5d7866', 7], [45, -62, 16, 21, '#62806b', 8],
+].forEach(m => mountain(...m));
+
+// ---------- Clouds ----------
+const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#dfe8f2', emissiveIntensity: 0.55, roughness: 1, flatShading: true });
+function cloud(x, y, z, s) {
+  const g = new THREE.Group();
+  [[0, 0, 0, 4, 1.6, 2.4], [1.8, 0.5, 0.2, 2.6, 1.8, 2], [-1.7, 0.3, -0.1, 2.4, 1.4, 1.8], [0.4, 1.1, 0, 2.2, 1.4, 1.8]]
+    .forEach(([a, b, c, w, h, d]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cloudMat); m.position.set(a, b, c); g.add(m); });
+  g.position.set(x, y, z); g.scale.setScalar(s); scene.add(g);
+}
+cloud(-30, 30, -80, 2.2); cloud(25, 36, -90, 2.6); cloud(-5, 24, -60, 1.6); cloud(55, 26, -70, 1.8);
+
+// ---------- Blocky trees ----------
+function tree(x, z, s) {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.6, 0.5), new THREE.MeshStandardMaterial({ color: '#7a4a24' }));
+  trunk.position.y = 0.8; trunk.castShadow = true; g.add(trunk);
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#2f8a33', roughness: 0.9 });
+  [[0, 2.2, 0, 2.2], [0, 3.3, 0, 1.5]].forEach(([a, b, c, w]) => {
+    const l = new THREE.Mesh(new RoundedBoxGeometry(w, w * 0.8, w, 2, 0.12), leafMat);
+    l.position.set(a, b, c); l.castShadow = true; g.add(l);
+  });
+  g.position.set(x, 0, z); g.scale.setScalar(s); scene.add(g);
+}
+tree(-9, -3, 1.2); tree(-14, -12, 1.5); tree(9, -14, 1.3); tree(16, -24, 1.6); tree(-20, -22, 1.4); tree(-17, 2, 1.3);
+
+// ---------- Trampoline ----------
+const MAT_Y = 0.9, R = 1.9;
+const tramp = new THREE.Group(); scene.add(tramp);
+const matGeo = new THREE.RingGeometry(0.0001, R, 64, 24);
+matGeo.rotateX(-Math.PI / 2);
+const matBase = matGeo.attributes.position.array.slice();
+const mat = new THREE.Mesh(matGeo, new THREE.MeshStandardMaterial({ color: '#1b1d22', roughness: 0.75, side: THREE.DoubleSide }));
+mat.position.y = MAT_Y; mat.receiveShadow = true; mat.castShadow = true;
+tramp.add(mat);
+const pad = new THREE.Mesh(new THREE.TorusGeometry(R + 0.12, 0.17, 16, 64), new THREE.MeshStandardMaterial({ color: '#1e7bff', roughness: 0.55 }));
+pad.rotation.x = Math.PI / 2; pad.position.y = MAT_Y; pad.castShadow = true; pad.receiveShadow = true;
+tramp.add(pad);
+const legMat = new THREE.MeshStandardMaterial({ color: '#c9ced6', metalness: 0.6, roughness: 0.35 });
+for (let i = 0; i < 6; i++) {
+  const a = (i / 6) * Math.PI * 2 + 0.3;
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, MAT_Y, 10), legMat);
+  leg.position.set(Math.cos(a) * (R + 0.1), MAT_Y / 2, Math.sin(a) * (R + 0.1));
+  leg.castShadow = true; tramp.add(leg);
+}
+const frame = new THREE.Mesh(new THREE.TorusGeometry(R + 0.1, 0.05, 8, 64), legMat);
+frame.rotation.x = Math.PI / 2; frame.position.y = MAT_Y - 0.12; tramp.add(frame);
+
+function deformMat(d) {
+  const p = matGeo.attributes.position.array;
+  for (let i = 0; i < p.length; i += 3) {
+    const x = matBase[i], z = matBase[i + 2];
+    const r = Math.min(Math.hypot(x, z) / R, 1);
+    p[i + 1] = -d * (1 - r * r) * (1 - 0.35 * r);
+  }
+  matGeo.attributes.position.needsUpdate = true;
+  matGeo.computeVertexNormals();
+}
+
+// ---------- Blocky character ----------
+function faceTexture() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f5cd30'; g.fillRect(0, 0, 1024, 256);
+  g.fillStyle = '#111';
+  g.beginPath(); g.ellipse(470, 100, 13, 24, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(554, 100, 13, 24, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#111'; g.lineWidth = 11; g.lineCap = 'round';
+  g.beginPath(); g.arc(512, 140, 48, 0.2 * Math.PI, 0.8 * Math.PI); g.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+const skin = new THREE.MeshStandardMaterial({ color: '#f5cd30', roughness: 0.55 });
+const shirt = new THREE.MeshStandardMaterial({ color: '#0d69ac', roughness: 0.6 });
+const pants = new THREE.MeshStandardMaterial({ color: '#a4bd47', roughness: 0.6 });
+
+const root = new THREE.Group(); scene.add(root);       // feet at y=0, squash pivot
+const COM = 1.3;
+const flip = new THREE.Group(); flip.position.y = COM; root.add(flip);
+const body = new THREE.Group(); body.position.y = -COM; flip.add(body);
+
+function part(geo, matl, x, y, z, parent = body) {
+  const m = new THREE.Mesh(geo, matl); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
+}
+part(new RoundedBoxGeometry(1, 1, 0.5, 3, 0.05), shirt, 0, 1.5, 0);
+const headGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.6, 40, 1, false, Math.PI);
+const head = part(headGeo, [new THREE.MeshStandardMaterial({ map: faceTexture(), roughness: 0.55 }), skin, skin], 0, 2.32, 0);
+// rounded head caps
+[2.62, 2.02].forEach((y, i) => { const cap = part(new THREE.SphereGeometry(0.34, 32, 8, 0, Math.PI * 2, i ? Math.PI * 0.62 : 0, Math.PI * 0.38), skin, 0, y + (i ? 0.115 : -0.115), 0); cap.scale.y = 0.6; });
+part(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 16), skin, 0, 2.03, 0); // neck
+
+function limb(x, y, matl) {
+  const pivot = new THREE.Group(); pivot.position.set(x, y, 0); body.add(pivot);
+  part(new RoundedBoxGeometry(0.48, 1, 0.48, 3, 0.05), matl, 0, -0.5, 0, pivot);
+  return pivot;
+}
+const armL = limb(-0.75, 1.98, skin), armR = limb(0.75, 1.98, skin);
+// sleeves
+[armL, armR].forEach(a => part(new RoundedBoxGeometry(0.5, 0.35, 0.5, 3, 0.05), shirt, 0, -0.16, 0, a));
+const legL = limb(-0.25, 1.0, pants), legR = limb(0.25, 1.0, pants);
+
+// ---------- Animation ----------
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const smooth = v => { v = clamp01(v); return v * v * (3 - 2 * v); };
+const AIR0 = 0.1, AIR1 = 0.9, HEIGHT = 2.6, DEPTH = 0.55;
+
+window.renderFrame = (t) => {
+  t = ((t % 1) + 1) % 1;
+  let y, d = 0, squash = 0, u = -1;
+  if (t >= AIR0 && t <= AIR1) {
+    u = (t - AIR0) / (AIR1 - AIR0);
+    y = MAT_Y + 4 * HEIGHT * u * (1 - u);
+  } else {
+    const c = ((t + 0.1) % 1) / 0.2;          // 0..1 through contact
+    d = Math.sin(Math.PI * c) * DEPTH;
+    squash = Math.sin(Math.PI * c);
+    y = MAT_Y - d;
+  }
+  deformMat(d);
+  root.position.set(0, y, 0);
+  const stretch = u >= 0 ? Math.max(0, 1 - u * 5) * 0.08 + Math.max(0, (u - 0.85) * 6.6) * 0.05 : 0;
+  root.scale.set(1 + squash * 0.1 - stretch * 0.4, 1 - squash * 0.16 + stretch, 1 + squash * 0.1 - stretch * 0.4);
+
+  // front flip in the middle of the jump
+  const fp = u >= 0 ? smooth((u - 0.22) / 0.56) : 0;
+  flip.rotation.x = fp * Math.PI * 2;
+  const tuck = u >= 0 ? Math.sin(Math.PI * clamp01((u - 0.2) / 0.6)) : 0;
+
+  // arms: down while bouncing, thrown up at takeoff, hug knees during flip, out for landing
+  let arm;
+  if (u < 0) arm = 0.35 + squash * 0.2;
+  else arm = 0.35 + 2.4 * smooth(u / 0.18) - 1.2 * tuck - 1.6 * smooth((u - 0.75) / 0.25) + 0.0;
+  armL.rotation.z = -arm; armR.rotation.z = arm;
+  armL.rotation.x = armR.rotation.x = -tuck * 1.1;
+  legL.rotation.x = legR.rotation.x = -tuck * 1.25 + (u < 0 ? 0 : 0.0);
+  legL.rotation.z = -0.06 * (1 - tuck); legR.rotation.z = 0.06 * (1 - tuck);
+  head.rotation.y = 0;
+  body.rotation.y = 0.35;
+
+  renderer.render(scene, camera);
+  return true;
+};
+window.renderFrame(0.5);
+window.READY = true;
+</script>
+</body>
+</html>
