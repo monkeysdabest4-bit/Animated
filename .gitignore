@@ -1,3 +1,4 @@
 node_modules/
 trampoline/out/frames/
 trampoline/out/*.png
+script-5/out/
